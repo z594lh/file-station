@@ -312,7 +312,9 @@ async function handleList(request, env) {
   const admin = await isAdmin(request, env);
   const stars = await readStars(env);
   const objects = await listAll(env.BUCKET);
-  const visible = objects.filter((item) => !item.key.startsWith("__"));
+  const visible = objects
+    .filter((item) => !item.key.startsWith("__"))
+    .filter((item) => admin || !stars.has(item.key));
   const files = visible
     .map((item) => ({
       key: item.key,
@@ -385,6 +387,9 @@ async function handleDownload(request, env) {
 
   const head = await env.BUCKET.head(key);
   if (!head) return fail("文件不存在", 404);
+  if (!(await isAdmin(request, env)) && (await readStars(env)).has(key)) {
+    return fail("文件不存在", 404);
+  }
 
   const rangeHeader = request.headers.get("range");
   const object = await env.BUCKET.get(key, rangeHeader ? { range: request.headers } : undefined);
