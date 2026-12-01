@@ -224,7 +224,10 @@ function renderFiles(files) {
 
 async function loadFiles() {
   try {
-    const response = await fetch("/api/files", { cache: "no-store" });
+    const response = await fetch("/api/files", {
+      cache: "no-store",
+      headers: adminHeaders(),
+    });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     renderFiles(data.files || []);
