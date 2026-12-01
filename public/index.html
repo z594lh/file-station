@@ -12,7 +12,7 @@
       <header class="hero">
         <div class="hero-text">
           <h1>文件中转站</h1>
-          <p>公开共享 · 点击即下载 · 拖拽即上传</p>
+          <p>公开共享 · 点击即下载 · 拖拽即上传 <span class="admin-badge" id="admin-badge" hidden>管理员模式</span></p>
         </div>
         <div class="usage">
           <div class="usage-bar"><span id="usage-fill"></span></div>
@@ -43,6 +43,34 @@
     </div>
 
     <div class="toast" id="toast" role="status"></div>
+
+    <button class="admin-fab" id="admin-fab" type="button" title="管理员" aria-label="管理员设置">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M19.14 12.94a7.07 7.07 0 0 0 .06-.94 7.07 7.07 0 0 0-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 0 0-.61.22L2.74 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.62-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.23.4.32.61.22l2.39-.96c.5.38 1.04.7 1.62.94l.36 2.54c.05.24.25.42.5.42h3.84c.25 0 .45-.18.5-.42l.36-2.54c.58-.24 1.13-.56 1.62-.94l2.39.96c.23.09.48 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
+      </svg>
+    </button>
+
+    <dialog class="admin-dialog" id="admin-dialog">
+      <button class="admin-close" id="admin-close" type="button" aria-label="关闭">×</button>
+      <h3>管理员</h3>
+      <p class="admin-desc" id="admin-desc">登录后可上传视频、删除全部文件。</p>
+      <form class="admin-form" id="admin-form">
+        <input
+          id="admin-password"
+          type="password"
+          placeholder="管理员密码"
+          autocomplete="current-password"
+          minlength="6"
+        />
+        <button type="submit" class="admin-primary" id="admin-submit">登录</button>
+      </form>
+      <div id="admin-panel" hidden>
+        <p class="admin-ok">已登录：视频上传已解锁，可删除全部文件。</p>
+        <button id="admin-delete" type="button" class="admin-danger">删除全部文件</button>
+      </div>
+      <p class="admin-msg" id="admin-msg"></p>
+    </dialog>
+
     <script src="/app.js"></script>
   </body>
 </html>

@@ -1,5 +1,10 @@
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const TOTAL_LIMIT = 8 * 1024 * 1024 * 1024;
+const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v"]);
+const TOKEN_KEY = "fs_admin_token";
+
+let adminToken = sessionStorage.getItem(TOKEN_KEY) || "";
+let adminConfigured = false;
 
 const dropzone = document.getElementById("dropzone");
 const fileInput = document.getElementById("file-input");
@@ -37,6 +42,11 @@ function formatTime(value) {
 function extOf(name) {
   const idx = name.lastIndexOf(".");
   return idx < 0 ? "file" : name.slice(idx + 1).toUpperCase().slice(0, 4);
+}
+
+function isVideo(name) {
+  const idx = name.lastIndexOf(".");
+  return idx >= 0 && VIDEO_EXTS.has(name.slice(idx + 1).toLowerCase());
 }
 
 function renderUsage(usage) {
@@ -104,9 +114,11 @@ async function loadFiles() {
 }
 
 async function uploadFile(file) {
+  const headers = { "content-type": file.type || "application/octet-stream" };
+  if (adminToken) headers.authorization = `Bearer ${adminToken}`;
   const response = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, {
     method: "POST",
-    headers: { "content-type": file.type || "application/octet-stream" },
+    headers,
     body: file,
   });
   const data = await response.json().catch(() => ({}));
@@ -127,6 +139,7 @@ async function uploadFiles(fileListValue) {
     uploadStatus.textContent = `正在上传 ${i + 1}/${files.length}：${file.name}`;
     try {
       if (file.size > MAX_FILE_SIZE) throw new Error("单个文件不能超过 50MB");
+      if (isVideo(file.name) && !adminToken) throw new Error("视频仅管理员可上传");
       await uploadFile(file);
       success += 1;
     } catch (error) {
@@ -178,4 +191,114 @@ window.addEventListener("drop", (event) => event.preventDefault());
 
 document.getElementById("refresh-btn").addEventListener("click", loadFiles);
 
+/* ---------- 管理员 ---------- */
+const adminFab = document.getElementById("admin-fab");
+const adminDialog = document.getElementById("admin-dialog");
+const adminForm = document.getElementById("admin-form");
+const adminPassword = document.getElementById("admin-password");
+const adminSubmit = document.getElementById("admin-submit");
+const adminPanel = document.getElementById("admin-panel");
+const adminDesc = document.getElementById("admin-desc");
+const adminMsg = document.getElementById("admin-msg");
+const adminBadge = document.getElementById("admin-badge");
+
+function adminHeaders() {
+  return adminToken ? { authorization: `Bearer ${adminToken}` } : {};
+}
+
+function renderAdmin(message = "", ok = false) {
+  adminMsg.textContent = message;
+  adminMsg.classList.toggle("ok", ok);
+  adminBadge.hidden = !adminToken;
+  adminPanel.hidden = !adminToken;
+  adminForm.hidden = Boolean(adminToken);
+  adminSubmit.textContent = adminConfigured ? "登录" : "设置密码";
+  adminPassword.placeholder = adminConfigured ? "管理员密码" : "设置管理员密码（至少 6 位）";
+  adminDesc.textContent = adminConfigured
+    ? "输入管理员密码后可上传视频、删除全部文件。"
+    : "尚未设置管理员密码：首次设置后才会生效。";
+}
+
+async function refreshAdmin() {
+  try {
+    const response = await fetch("/api/admin/status", {
+      headers: adminHeaders(),
+      cache: "no-store",
+    });
+    const data = await response.json();
+    adminConfigured = Boolean(data.configured);
+    if (adminToken && !data.authed) {
+      adminToken = "";
+      sessionStorage.removeItem(TOKEN_KEY);
+    }
+    renderAdmin();
+  } catch {
+    renderAdmin("管理员状态加载失败");
+  }
+}
+
+adminFab.addEventListener("click", () => {
+  renderAdmin();
+  adminDialog.showModal();
+  refreshAdmin();
+});
+
+document.getElementById("admin-close").addEventListener("click", () => adminDialog.close());
+adminDialog.addEventListener("click", (event) => {
+  if (event.target === adminDialog) adminDialog.close();
+});
+
+adminForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const password = adminPassword.value.trim();
+  if (password.length < 6) {
+    renderAdmin("密码至少 6 位");
+    return;
+  }
+  const path = adminConfigured ? "/api/admin/login" : "/api/admin/setup";
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      renderAdmin(data.error || `操作失败（${response.status}）`);
+      return;
+    }
+    adminToken = data.token;
+    sessionStorage.setItem(TOKEN_KEY, adminToken);
+    adminConfigured = true;
+    adminPassword.value = "";
+    renderAdmin(path.endsWith("/setup") ? "密码已设置，已登录" : "登录成功", true);
+  } catch (error) {
+    renderAdmin(error.message);
+  }
+});
+
+document.getElementById("admin-delete").addEventListener("click", async () => {
+  if (!window.confirm("确定删除全部文件？此操作不可恢复。")) return;
+  try {
+    const response = await fetch("/api/admin/delete-all", {
+      method: "POST",
+      headers: adminHeaders(),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 401) {
+        adminToken = "";
+        sessionStorage.removeItem(TOKEN_KEY);
+      }
+      renderAdmin(data.error || "删除失败");
+      return;
+    }
+    renderAdmin(`已删除 ${data.deleted} 个文件`, true);
+    await loadFiles();
+  } catch (error) {
+    renderAdmin(error.message);
+  }
+});
+
+refreshAdmin();
 loadFiles();

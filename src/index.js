@@ -15,6 +15,10 @@ const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const MAX_TOTAL_SIZE = 8 * 1024 * 1024 * 1024;
 const UPLOAD_INTERVAL_MS = 3000;
 const MAX_NAME_LENGTH = 120;
+const ADMIN_META_KEY = "__admin__.json";
+const ADMIN_TOKEN_TTL = 12 * 60 * 60 * 1000;
+
+const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v"]);
 
 const ALLOWED_EXTS = new Set([
   "txt", "info", "md", "pdf", "csv", "json", "log", "yml", "yaml", "xml",
@@ -58,6 +62,127 @@ const json = (data, status = 200) =>
 
 const fail = (message, status = 400) => json({ error: message }, status);
 
+/* ---------- 管理员密码与令牌 ---------- */
+
+const textEncoder = new TextEncoder();
+
+const toBase64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const fromBase64 = (value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
+const toBase64Url = (bytes) => toBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+async function hashPassword(password, saltBase64) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    textEncoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: fromBase64(saltBase64), iterations: 100000, hash: "SHA-256" },
+    key,
+    256,
+  );
+  return toBase64(bits);
+}
+
+async function readAdminMeta(env) {
+  const object = await env.BUCKET.get(ADMIN_META_KEY);
+  if (!object) return null;
+  try {
+    return await object.json();
+  } catch {
+    return null;
+  }
+}
+
+async function signPayload(payload, secret) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    textEncoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return toBase64Url(await crypto.subtle.sign("HMAC", key, textEncoder.encode(payload)));
+}
+
+async function createToken(meta) {
+  const expires = String(Date.now() + ADMIN_TOKEN_TTL);
+  return `${expires}.${await signPayload(expires, meta.hash)}`;
+}
+
+async function verifyToken(token, meta) {
+  const [expires, signature] = String(token || "").split(".");
+  if (!expires || !signature) return false;
+  if (Number(expires) < Date.now()) return false;
+  return signature === (await signPayload(expires, meta.hash));
+}
+
+async function isAdmin(request, env) {
+  const meta = await readAdminMeta(env);
+  if (!meta) return false;
+  const header = request.headers.get("authorization") || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  return token ? verifyToken(token, meta) : false;
+}
+
+async function handleAdminStatus(request, env) {
+  const meta = await readAdminMeta(env);
+  return json({
+    configured: Boolean(meta),
+    authed: meta ? await isAdmin(request, env) : false,
+  });
+}
+
+async function handleAdminSetup(request, env) {
+  if (await readAdminMeta(env)) return fail("管理员密码已设置", 409);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return fail("请求格式不正确");
+  }
+  const password = String(body?.password || "");
+  if (password.length < 6) return fail("密码至少 6 位");
+
+  const salt = toBase64(crypto.getRandomValues(new Uint8Array(16)));
+  const meta = { salt, hash: await hashPassword(password, salt) };
+  await env.BUCKET.put(ADMIN_META_KEY, JSON.stringify(meta), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  return json({ ok: true, token: await createToken(meta) });
+}
+
+async function handleAdminLogin(request, env) {
+  const meta = await readAdminMeta(env);
+  if (!meta) return fail("尚未设置管理员密码", 404);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return fail("请求格式不正确");
+  }
+  const password = String(body?.password || "");
+  if ((await hashPassword(password, meta.salt)) !== meta.hash) {
+    return fail("密码错误", 401);
+  }
+  return json({ ok: true, token: await createToken(meta) });
+}
+
+async function handleAdminDeleteAll(request, env) {
+  if (!(await isAdmin(request, env))) return fail("需要管理员身份", 401);
+
+  const objects = await listAll(env.BUCKET);
+  const keys = objects.map((item) => item.key).filter((key) => key !== ADMIN_META_KEY);
+  for (let i = 0; i < keys.length; i += 1000) {
+    await env.BUCKET.delete(keys.slice(i, i + 1000));
+  }
+  return json({ ok: true, deleted: keys.length });
+}
+
 /** 只保留文件名本身，去掉路径和控制字符。 */
 function safeName(raw) {
   const base = String(raw || "").split(/[\\/]/).pop() || "";
@@ -96,6 +221,7 @@ async function uniqueKey(bucket, name) {
 async function handleList(env) {
   const objects = await listAll(env.BUCKET);
   const files = objects
+    .filter((item) => item.key !== ADMIN_META_KEY)
     .map((item) => ({
       key: item.key,
       size: item.size,
@@ -121,6 +247,9 @@ async function handleUpload(request, env) {
   const ext = extOf(name);
   if (!ALLOWED_EXTS.has(ext)) {
     return fail(`不支持的文件类型：${ext ? "." + ext : "无扩展名"}`, 415);
+  }
+  if (VIDEO_EXTS.has(ext) && !(await isAdmin(request, env))) {
+    return fail("视频仅管理员可上传", 403);
   }
 
   const size = Number(request.headers.get("content-length") || 0);
@@ -150,13 +279,28 @@ async function handleDownload(request, env) {
   const key = new URL(request.url).searchParams.get("key") || "";
   if (!key) return fail("缺少文件名");
 
-  const object = await env.BUCKET.get(key);
+  const head = await env.BUCKET.head(key);
+  if (!head) return fail("文件不存在", 404);
+
+  const rangeHeader = request.headers.get("range");
+  const object = await env.BUCKET.get(key, rangeHeader ? { range: request.headers } : undefined);
   if (!object) return fail("文件不存在", 404);
 
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(key)}`);
   headers.set("cache-control", "no-store");
+  headers.set("accept-ranges", "bytes");
+
+  if (object.range && rangeHeader) {
+    const start = object.range.offset ?? 0;
+    const length = object.range.length ?? head.size - start;
+    headers.set("content-range", `bytes ${start}-${start + length - 1}/${head.size}`);
+    headers.set("content-length", String(length));
+    return new Response(object.body, { status: 206, headers });
+  }
+
+  headers.set("content-length", String(head.size));
   return new Response(object.body, { headers });
 }
 
@@ -167,6 +311,12 @@ export default {
     if (pathname === "/api/files" && request.method === "GET") return handleList(env);
     if (pathname === "/api/upload" && request.method === "POST") return handleUpload(request, env);
     if (pathname === "/api/download" && request.method === "GET") return handleDownload(request, env);
+    if (pathname === "/api/admin/status" && request.method === "GET") return handleAdminStatus(request, env);
+    if (pathname === "/api/admin/setup" && request.method === "POST") return handleAdminSetup(request, env);
+    if (pathname === "/api/admin/login" && request.method === "POST") return handleAdminLogin(request, env);
+    if (pathname === "/api/admin/delete-all" && request.method === "POST") {
+      return handleAdminDeleteAll(request, env);
+    }
     if (pathname.startsWith("/api/")) return fail("接口不存在", 404);
 
     return env.ASSETS.fetch(request);
