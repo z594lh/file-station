@@ -1,5 +1,5 @@
-const MAX_FILE_SIZE = 5 * 1024 * 1024;
-const TOTAL_LIMIT = 100 * 1024 * 1024;
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const TOTAL_LIMIT = 8 * 1024 * 1024 * 1024;
 
 const dropzone = document.getElementById("dropzone");
 const fileInput = document.getElementById("file-input");
@@ -24,7 +24,8 @@ function showToast(text, type = "ok") {
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
 function formatTime(value) {
@@ -103,9 +104,11 @@ async function loadFiles() {
 }
 
 async function uploadFile(file) {
-  const form = new FormData();
-  form.append("file", file, file.name);
-  const response = await fetch("/api/upload", { method: "POST", body: form });
+  const response = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { "content-type": file.type || "application/octet-stream" },
+    body: file,
+  });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `上传失败（${response.status}）`);
   return data;
@@ -123,7 +126,7 @@ async function uploadFiles(fileListValue) {
     const file = files[i];
     uploadStatus.textContent = `正在上传 ${i + 1}/${files.length}：${file.name}`;
     try {
-      if (file.size > MAX_FILE_SIZE) throw new Error("单个文件不能超过 5MB");
+      if (file.size > MAX_FILE_SIZE) throw new Error("单个文件不能超过 50MB");
       await uploadFile(file);
       success += 1;
     } catch (error) {
@@ -135,7 +138,7 @@ async function uploadFiles(fileListValue) {
   dropzone.classList.remove("busy");
   fileInput.value = "";
   uploadStatus.textContent =
-    "单文件 ≤ 5MB · 支持 txt / info / md / pdf / csv / json / 图片 · 总量 ≤ 100MB";
+    "单文件 ≤ 50MB · 支持 txt / info / md / pdf / csv / json / 图片 / 小视频 · 总量 ≤ 8GB";
   await loadFiles();
 
   if (success && !failed) showToast(`上传成功：${success} 个文件`, "ok");

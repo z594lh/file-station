@@ -11,14 +11,15 @@
  * 没有登录，也没有删除接口。
  */
 
-const MAX_FILE_SIZE = 5 * 1024 * 1024;
-const MAX_TOTAL_SIZE = 100 * 1024 * 1024;
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const MAX_TOTAL_SIZE = 8 * 1024 * 1024 * 1024;
 const UPLOAD_INTERVAL_MS = 3000;
 const MAX_NAME_LENGTH = 120;
 
 const ALLOWED_EXTS = new Set([
   "txt", "info", "md", "pdf", "csv", "json", "log", "yml", "yaml", "xml",
   "png", "jpg", "jpeg", "gif", "webp",
+  "mp4", "webm", "mov", "m4v",
 ]);
 
 const CONTENT_TYPES = {
@@ -37,6 +38,10 @@ const CONTENT_TYPES = {
   jpeg: "image/jpeg",
   gif: "image/gif",
   webp: "image/webp",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  m4v: "video/x-m4v",
 };
 
 /** 简易频率限制：Workers 实例内有效，多实例下为尽力而为。 */
@@ -109,40 +114,36 @@ async function handleUpload(request, env) {
   recentUploads.set(ip, now);
   if (recentUploads.size > 5000) recentUploads.clear();
 
-  let form;
-  try {
-    form = await request.formData();
-  } catch {
-    return fail("请求格式不正确，请使用 multipart/form-data 上传");
-  }
-
-  const file = form.get("file");
-  if (!file || typeof file === "string") return fail("没有收到文件");
-
-  const name = safeName(file.name);
+  // 文件内容直接作为请求体，文件名通过 ?name= 传入（流式写入 R2，不占内存）
+  const name = safeName(new URL(request.url).searchParams.get("name") || "");
   if (!name) return fail("文件名不合法");
 
   const ext = extOf(name);
   if (!ALLOWED_EXTS.has(ext)) {
     return fail(`不支持的文件类型：${ext ? "." + ext : "无扩展名"}`, 415);
   }
-  if (file.size <= 0) return fail("文件内容为空");
-  if (file.size > MAX_FILE_SIZE) {
+
+  const size = Number(request.headers.get("content-length") || 0);
+  if (!size) return fail("缺少 Content-Length，无法确定文件大小");
+  if (size > MAX_FILE_SIZE) {
     return fail(`单个文件不能超过 ${MAX_FILE_SIZE / 1024 / 1024}MB`, 413);
   }
 
   const objects = await listAll(env.BUCKET);
   const usage = objects.reduce((sum, item) => sum + item.size, 0);
-  if (usage + file.size > MAX_TOTAL_SIZE) {
-    return fail(`空间不足：已用 ${(usage / 1024 / 1024).toFixed(1)}MB，最多 ${MAX_TOTAL_SIZE / 1024 / 1024}MB`, 507);
+  if (usage + size > MAX_TOTAL_SIZE) {
+    return fail(
+      `空间不足：已用 ${(usage / 1024 / 1024 / 1024).toFixed(2)}GB，最多 ${MAX_TOTAL_SIZE / 1024 / 1024 / 1024}GB`,
+      507,
+    );
   }
 
   const key = await uniqueKey(env.BUCKET, name);
-  await env.BUCKET.put(key, await file.arrayBuffer(), {
+  const object = await env.BUCKET.put(key, request.body, {
     httpMetadata: { contentType: CONTENT_TYPES[ext] || "application/octet-stream" },
   });
 
-  return json({ ok: true, key, size: file.size });
+  return json({ ok: true, key, size: object.size });
 }
 
 async function handleDownload(request, env) {
