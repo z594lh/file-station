@@ -16,6 +16,7 @@ const MAX_TOTAL_SIZE = 8 * 1024 * 1024 * 1024;
 const UPLOAD_INTERVAL_MS = 3000;
 const MAX_NAME_LENGTH = 120;
 const ADMIN_META_KEY = "__admin__.json";
+const STARS_KEY = "__stars__.json";
 const ADMIN_TOKEN_TTL = 12 * 60 * 60 * 1000;
 
 const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v"]);
@@ -84,6 +85,23 @@ async function hashPassword(password, saltBase64) {
     256,
   );
   return toBase64(bits);
+}
+
+async function readStars(env) {
+  const object = await env.BUCKET.get(STARS_KEY);
+  if (!object) return new Set();
+  try {
+    const data = await object.json();
+    return new Set(Array.isArray(data?.keys) ? data.keys : []);
+  } catch {
+    return new Set();
+  }
+}
+
+async function writeStars(env, stars) {
+  await env.BUCKET.put(STARS_KEY, JSON.stringify({ keys: [...stars] }), {
+    httpMetadata: { contentType: "application/json" },
+  });
 }
 
 async function readAdminMeta(env) {
@@ -175,12 +193,15 @@ async function handleAdminLogin(request, env) {
 async function handleAdminDeleteAll(request, env) {
   if (!(await isAdmin(request, env))) return fail("需要管理员身份", 401);
 
+  const stars = await readStars(env);
   const objects = await listAll(env.BUCKET);
-  const keys = objects.map((item) => item.key).filter((key) => key !== ADMIN_META_KEY);
+  const keys = objects
+    .map((item) => item.key)
+    .filter((key) => !key.startsWith("__") && !stars.has(key));
   for (let i = 0; i < keys.length; i += 1000) {
     await env.BUCKET.delete(keys.slice(i, i + 1000));
   }
-  return json({ ok: true, deleted: keys.length });
+  return json({ ok: true, deleted: keys.length, skipped: stars.size });
 }
 
 async function handleAdminDelete(request, env) {
@@ -193,10 +214,63 @@ async function handleAdminDelete(request, env) {
     return fail("请求格式不正确");
   }
   const key = String(body?.key || "");
-  if (!key || key === ADMIN_META_KEY) return fail("文件名不合法");
+  if (!key || key.startsWith("__")) return fail("文件名不合法");
+
+  const stars = await readStars(env);
+  if (stars.has(key) && body?.force !== true) {
+    return fail("星标文件需要二次确认后才能删除", 409);
+  }
 
   await env.BUCKET.delete(key);
+  if (stars.delete(key)) await writeStars(env, stars);
   return json({ ok: true, key });
+}
+
+async function handleAdminDeleteBatch(request, env) {
+  if (!(await isAdmin(request, env))) return fail("需要管理员身份", 401);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return fail("请求格式不正确");
+  }
+  const stars = await readStars(env);
+  const keys = [...new Set((Array.isArray(body?.keys) ? body.keys : []).map(String))];
+  const skipped = keys.filter((key) => !key || key.startsWith("__") || stars.has(key));
+  const targets = keys.filter((key) => key && !key.startsWith("__") && !stars.has(key));
+
+  for (let i = 0; i < targets.length; i += 1000) {
+    await env.BUCKET.delete(targets.slice(i, i + 1000));
+  }
+  return json({
+    ok: true,
+    deleted: targets.length,
+    skipped: skipped.length,
+    skippedKeys: skipped,
+  });
+}
+
+async function handleAdminStar(request, env) {
+  if (!(await isAdmin(request, env))) return fail("需要管理员身份", 401);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return fail("请求格式不正确");
+  }
+  const key = String(body?.key || "");
+  if (!key || key.startsWith("__")) return fail("文件名不合法");
+
+  const stars = await readStars(env);
+  if (body?.starred) {
+    stars.add(key);
+  } else {
+    stars.delete(key);
+  }
+  await writeStars(env, stars);
+  return json({ ok: true, key, starred: stars.has(key) });
 }
 
 /** 只保留文件名本身，去掉路径和控制字符。 */
@@ -234,18 +308,27 @@ async function uniqueKey(bucket, name) {
   return dot > 0 ? `${name.slice(0, dot)}-${stamp}${name.slice(dot)}` : `${name}-${stamp}`;
 }
 
-async function handleList(env) {
+async function handleList(request, env) {
+  const admin = await isAdmin(request, env);
+  const stars = await readStars(env);
   const objects = await listAll(env.BUCKET);
-  const files = objects
-    .filter((item) => item.key !== ADMIN_META_KEY)
+  const visible = objects.filter((item) => !item.key.startsWith("__"));
+  const files = visible
     .map((item) => ({
       key: item.key,
       size: item.size,
       uploaded: item.uploaded instanceof Date ? item.uploaded.toISOString() : item.uploaded,
+      ...(admin ? { starred: stars.has(item.key) } : {}),
     }))
     .sort((a, b) => String(b.uploaded).localeCompare(String(a.uploaded)));
-  const usage = objects.reduce((sum, item) => sum + item.size, 0);
-  return json({ files, usage, limit: MAX_TOTAL_SIZE, maxFileSize: MAX_FILE_SIZE });
+  const usage = visible.reduce((sum, item) => sum + item.size, 0);
+  return json({
+    files,
+    usage,
+    limit: MAX_TOTAL_SIZE,
+    maxFileSize: MAX_FILE_SIZE,
+    admin,
+  });
 }
 
 async function handleUpload(request, env) {
@@ -332,7 +415,7 @@ export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
 
-    if (pathname === "/api/files" && request.method === "GET") return handleList(env);
+    if (pathname === "/api/files" && request.method === "GET") return handleList(request, env);
     if (pathname === "/api/upload" && request.method === "POST") return handleUpload(request, env);
     if (pathname === "/api/download" && request.method === "GET") return handleDownload(request, env);
     if (pathname === "/api/admin/status" && request.method === "GET") return handleAdminStatus(request, env);
@@ -343,6 +426,12 @@ export default {
     }
     if (pathname === "/api/admin/delete" && request.method === "POST") {
       return handleAdminDelete(request, env);
+    }
+    if (pathname === "/api/admin/delete-batch" && request.method === "POST") {
+      return handleAdminDeleteBatch(request, env);
+    }
+    if (pathname === "/api/admin/star" && request.method === "POST") {
+      return handleAdminStar(request, env);
     }
     if (pathname.startsWith("/api/")) return fail("接口不存在", 404);
 

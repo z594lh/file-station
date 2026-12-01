@@ -21,6 +21,12 @@ const nextPageBtn = document.getElementById("next-page");
 const previewDialog = document.getElementById("preview-dialog");
 const previewTitle = document.getElementById("preview-title");
 const previewBody = document.getElementById("preview-body");
+const adminToolbar = document.getElementById("admin-toolbar");
+const selectAllCheck = document.getElementById("select-all");
+const dateFromInput = document.getElementById("date-from");
+const dateToInput = document.getElementById("date-to");
+const clearFilterBtn = document.getElementById("clear-filter");
+const batchDeleteBtn = document.getElementById("batch-delete");
 
 const PAGE_SIZE = 10;
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
@@ -28,6 +34,9 @@ const TEXT_EXTS = new Set(["txt", "info", "md", "csv", "json", "log", "yml", "ya
 
 let allFiles = [];
 let currentPage = 1;
+let selected = new Set();
+let filterFrom = "";
+let filterTo = "";
 
 let toastTimer = null;
 
@@ -80,9 +89,36 @@ function canPreview(name) {
   return IMAGE_EXTS.has(ext) || TEXT_EXTS.has(ext) || ext === "pdf" || VIDEO_EXTS.has(ext);
 }
 
+function visibleFiles() {
+  const from = filterFrom ? new Date(`${filterFrom}T00:00:00`).getTime() : null;
+  const to = filterTo ? new Date(`${filterTo}T23:59:59.999`).getTime() : null;
+  return allFiles.filter((file) => {
+    const time = new Date(file.uploaded).getTime();
+    if (from !== null && time < from) return false;
+    if (to !== null && time > to) return false;
+    return true;
+  });
+}
+
+function updateBatchButton() {
+  const count = selected.size;
+  batchDeleteBtn.hidden = !adminToken || count === 0;
+  batchDeleteBtn.textContent = count ? `删除所选（${count}）` : "删除所选";
+}
+
 function actionCell(file) {
   const wrap = document.createElement("div");
   wrap.className = "file-actions";
+
+  if (adminToken) {
+    const star = document.createElement("button");
+    star.type = "button";
+    star.className = `star-btn${file.starred ? " on" : ""}`;
+    star.textContent = file.starred ? "★" : "☆";
+    star.title = file.starred ? "取消星标" : "设为星标";
+    star.addEventListener("click", () => toggleStar(file));
+    wrap.appendChild(star);
+  }
 
   if (canPreview(file.key)) {
     const preview = document.createElement("button");
@@ -98,7 +134,7 @@ function actionCell(file) {
     remove.type = "button";
     remove.className = "row-btn danger";
     remove.textContent = "删除";
-    remove.addEventListener("click", () => deleteFile(file.key));
+    remove.addEventListener("click", () => deleteFile(file));
     wrap.appendChild(remove);
   }
 
@@ -107,29 +143,49 @@ function actionCell(file) {
 
 function renderFiles(files) {
   allFiles = files;
-  fileCount.textContent = files.length ? `（${files.length}）` : "";
+  const list = visibleFiles();
+
+  fileCount.textContent = list.length ? `（${list.length}）` : "";
   fileList.textContent = "";
 
-  if (!files.length) {
+  if (!list.length) {
     const empty = document.createElement("li");
     empty.className = "empty";
-    empty.textContent = "还没有文件，拖一个上来吧";
+    empty.textContent = allFiles.length ? "没有符合时间筛选的文件" : "还没有文件，拖一个上来吧";
     fileList.appendChild(empty);
     pager.hidden = true;
+    updateBatchButton();
     return;
   }
 
-  const totalPages = Math.max(1, Math.ceil(files.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
   if (currentPage > totalPages) currentPage = totalPages;
   if (currentPage < 1) currentPage = 1;
   const start = (currentPage - 1) * PAGE_SIZE;
-  const pageFiles = files.slice(start, start + PAGE_SIZE);
+  const pageFiles = list.slice(start, start + PAGE_SIZE);
 
   for (const file of pageFiles) {
     const item = document.createElement("li");
+    if (adminToken && file.starred) item.classList.add("starred");
 
     const nameWrap = document.createElement("div");
     nameWrap.className = "file-name";
+
+    if (adminToken) {
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.className = "row-check";
+      check.checked = selected.has(file.key);
+      check.disabled = Boolean(file.starred);
+      check.title = file.starred ? "星标文件请单独删除" : "";
+      check.addEventListener("change", () => {
+        if (check.checked) selected.add(file.key);
+        else selected.delete(file.key);
+        updateBatchButton();
+      });
+      nameWrap.appendChild(check);
+    }
+
     const icon = document.createElement("span");
     icon.className = "file-icon";
     icon.textContent = extOf(file.key);
@@ -152,10 +208,18 @@ function renderFiles(files) {
     fileList.appendChild(item);
   }
 
-  pager.hidden = files.length <= PAGE_SIZE;
+  pager.hidden = list.length <= PAGE_SIZE;
   pageInfo.textContent = `第 ${currentPage} / ${totalPages} 页`;
   prevPageBtn.disabled = currentPage <= 1;
   nextPageBtn.disabled = currentPage >= totalPages;
+
+  if (adminToken) {
+    const selectable = list.filter((file) => !file.starred);
+    selectAllCheck.checked = selectable.length > 0 && selectable.every((file) => selected.has(file.key));
+    selectAllCheck.indeterminate =
+      !selectAllCheck.checked && selectable.some((file) => selected.has(file.key));
+  }
+  updateBatchButton();
 }
 
 async function loadFiles() {
@@ -307,13 +371,20 @@ function previewFile(file) {
   previewDialog.showModal();
 }
 
-async function deleteFile(key) {
-  if (!window.confirm(`删除「${key}」？此操作不可恢复。`)) return;
+async function deleteFile(file) {
+  const key = file.key;
+  if (file.starred) {
+    if (!window.confirm(`「${key}」已加星标，确认删除？`)) return;
+    if (!window.confirm("再次确认：星标文件删除后不可恢复，确定删除？")) return;
+  } else if (!window.confirm(`删除「${key}」？此操作不可恢复。`)) {
+    return;
+  }
+
   try {
     const response = await fetch("/api/admin/delete", {
       method: "POST",
       headers: { ...adminHeaders(), "content-type": "application/json" },
-      body: JSON.stringify({ key }),
+      body: JSON.stringify({ key, force: Boolean(file.starred) }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -325,8 +396,74 @@ async function deleteFile(key) {
       showToast(data.error || "删除失败", "error");
       return;
     }
+    selected.delete(key);
     showToast("已删除", "ok");
     await loadFiles();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+async function toggleStar(file) {
+  try {
+    const response = await fetch("/api/admin/star", {
+      method: "POST",
+      headers: { ...adminHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ key: file.key, starred: !file.starred }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 401) {
+        adminToken = "";
+        sessionStorage.removeItem(TOKEN_KEY);
+        renderAdmin("登录已过期，请重新登录");
+      }
+      showToast(data.error || "操作失败", "error");
+      return;
+    }
+    file.starred = Boolean(data.starred);
+    if (file.starred) selected.delete(file.key);
+    renderFiles(allFiles);
+    showToast(file.starred ? "已加星标" : "已取消星标", "ok");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+async function deleteSelected() {
+  const keys = [...selected].filter(
+    (key) => !allFiles.find((file) => file.key === key)?.starred,
+  );
+  if (!keys.length) {
+    showToast("没有可删除的文件", "error");
+    return;
+  }
+  if (!window.confirm(`确认删除选中的 ${keys.length} 个文件？`)) return;
+
+  try {
+    const response = await fetch("/api/admin/delete-batch", {
+      method: "POST",
+      headers: { ...adminHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ keys }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 401) {
+        adminToken = "";
+        sessionStorage.removeItem(TOKEN_KEY);
+        renderAdmin("登录已过期，请重新登录");
+      }
+      showToast(data.error || "删除失败", "error");
+      return;
+    }
+    selected.clear();
+    await loadFiles();
+    showToast(
+      data.skipped
+        ? `已删除 ${data.deleted} 个，跳过 ${data.skipped} 个星标文件`
+        : `已删除 ${data.deleted} 个文件`,
+      "ok",
+    );
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -343,6 +480,36 @@ nextPageBtn.addEventListener("click", () => {
   currentPage += 1;
   renderFiles(allFiles);
 });
+
+/* ---------- 时间筛选与批量选择 ---------- */
+dateFromInput.addEventListener("change", () => {
+  filterFrom = dateFromInput.value;
+  currentPage = 1;
+  renderFiles(allFiles);
+});
+dateToInput.addEventListener("change", () => {
+  filterTo = dateToInput.value;
+  currentPage = 1;
+  renderFiles(allFiles);
+});
+clearFilterBtn.addEventListener("click", () => {
+  filterFrom = "";
+  filterTo = "";
+  dateFromInput.value = "";
+  dateToInput.value = "";
+  currentPage = 1;
+  renderFiles(allFiles);
+});
+selectAllCheck.addEventListener("change", () => {
+  const selectable = visibleFiles().filter((file) => !file.starred);
+  if (selectAllCheck.checked) {
+    selectable.forEach((file) => selected.add(file.key));
+  } else {
+    selectable.forEach((file) => selected.delete(file.key));
+  }
+  renderFiles(allFiles);
+});
+batchDeleteBtn.addEventListener("click", deleteSelected);
 
 /* ---------- 管理员 ---------- */
 const adminFab = document.getElementById("admin-fab");
@@ -363,6 +530,7 @@ function renderAdmin(message = "", ok = false) {
   adminMsg.textContent = message;
   adminMsg.classList.toggle("ok", ok);
   adminBadge.hidden = !adminToken;
+  adminToolbar.hidden = !adminToken;
   adminPanel.hidden = !adminToken;
   adminForm.hidden = Boolean(adminToken);
   adminSubmit.textContent = adminConfigured ? "登录" : "设置密码";
@@ -370,6 +538,14 @@ function renderAdmin(message = "", ok = false) {
   adminDesc.textContent = adminConfigured
     ? "输入管理员密码后可上传视频、删除全部文件。"
     : "尚未设置管理员密码：首次设置后才会生效。";
+  if (!adminToken) {
+    selected = new Set();
+    filterFrom = "";
+    filterTo = "";
+    dateFromInput.value = "";
+    dateToInput.value = "";
+    updateBatchButton();
+  }
 }
 
 async function refreshAdmin() {
@@ -447,7 +623,12 @@ document.getElementById("admin-delete").addEventListener("click", async () => {
       renderAdmin(data.error || "删除失败");
       return;
     }
-    renderAdmin(`已删除 ${data.deleted} 个文件`, true);
+    renderAdmin(
+      data.skipped
+        ? `已删除 ${data.deleted} 个，跳过 ${data.skipped} 个星标文件`
+        : `已删除 ${data.deleted} 个文件`,
+      true,
+    );
     await loadFiles();
   } catch (error) {
     renderAdmin(error.message);

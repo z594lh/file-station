@@ -34,6 +34,15 @@
           <h2>文件列表 <span class="count" id="file-count"></span></h2>
           <button class="ghost" id="refresh-btn" type="button">刷新</button>
         </div>
+        <div class="admin-toolbar" id="admin-toolbar" hidden>
+          <label class="check"><input type="checkbox" id="select-all" /> 全选</label>
+          <span class="toolbar-sep"></span>
+          <label class="date-label">时间 <input type="date" id="date-from" /></label>
+          <span class="toolbar-sep">—</span>
+          <input type="date" id="date-to" aria-label="结束日期" />
+          <button class="ghost" id="clear-filter" type="button">清除</button>
+          <button class="admin-danger" id="batch-delete" type="button" hidden>删除所选</button>
+        </div>
         <ul class="file-list" id="file-list">
           <li class="empty">加载中…</li>
         </ul>
