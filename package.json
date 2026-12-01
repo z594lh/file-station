@@ -1,0 +1,14 @@
+{
+  "name": "file-station",
+  "private": true,
+  "version": "1.0.0",
+  "description": "公开的个人文件中转站：Cloudflare Workers + R2",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

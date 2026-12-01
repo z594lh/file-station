@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>文件中转站</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📁</text></svg>" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <div class="hero-text">
+          <h1>文件中转站</h1>
+          <p>公开共享 · 点击即下载 · 拖拽即上传</p>
+        </div>
+        <div class="usage">
+          <div class="usage-bar"><span id="usage-fill"></span></div>
+          <div class="usage-text" id="usage-text">加载中…</div>
+        </div>
+      </header>
+
+      <section class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="上传文件">
+        <input type="file" id="file-input" multiple hidden />
+        <div class="dropzone-icon">⬆</div>
+        <div class="dropzone-title">拖拽文件到这里，或<strong>点击选择</strong></div>
+        <div class="dropzone-hint" id="upload-status">
+          单文件 ≤ 5MB · 支持 txt / info / md / pdf / csv / json / 图片 · 总量 ≤ 100MB
+        </div>
+      </section>
+
+      <section class="list-card">
+        <div class="list-head">
+          <h2>文件列表 <span class="count" id="file-count"></span></h2>
+          <button class="ghost" id="refresh-btn" type="button">刷新</button>
+        </div>
+        <ul class="file-list" id="file-list">
+          <li class="empty">加载中…</li>
+        </ul>
+      </section>
+
+      <footer class="foot">文件存放在 Cloudflare R2 · 无登录、无删除，请勿上传敏感内容</footer>
+    </div>
+
+    <div class="toast" id="toast" role="status"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>
