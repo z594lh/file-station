@@ -183,6 +183,22 @@ async function handleAdminDeleteAll(request, env) {
   return json({ ok: true, deleted: keys.length });
 }
 
+async function handleAdminDelete(request, env) {
+  if (!(await isAdmin(request, env))) return fail("需要管理员身份", 401);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return fail("请求格式不正确");
+  }
+  const key = String(body?.key || "");
+  if (!key || key === ADMIN_META_KEY) return fail("文件名不合法");
+
+  await env.BUCKET.delete(key);
+  return json({ ok: true, key });
+}
+
 /** 只保留文件名本身，去掉路径和控制字符。 */
 function safeName(raw) {
   const base = String(raw || "").split(/[\\/]/).pop() || "";
@@ -233,12 +249,15 @@ async function handleList(env) {
 }
 
 async function handleUpload(request, env) {
-  const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const now = Date.now();
-  const last = recentUploads.get(ip) || 0;
-  if (now - last < UPLOAD_INTERVAL_MS) return fail("上传太频繁，请稍后再试", 429);
-  recentUploads.set(ip, now);
-  if (recentUploads.size > 5000) recentUploads.clear();
+  const admin = await isAdmin(request, env);
+  if (!admin) {
+    const ip = request.headers.get("cf-connecting-ip") || "unknown";
+    const now = Date.now();
+    const last = recentUploads.get(ip) || 0;
+    if (now - last < UPLOAD_INTERVAL_MS) return fail("上传太频繁，请稍后再试", 429);
+    recentUploads.set(ip, now);
+    if (recentUploads.size > 5000) recentUploads.clear();
+  }
 
   // 文件内容直接作为请求体，文件名通过 ?name= 传入（流式写入 R2，不占内存）
   const name = safeName(new URL(request.url).searchParams.get("name") || "");
@@ -248,7 +267,7 @@ async function handleUpload(request, env) {
   if (!ALLOWED_EXTS.has(ext)) {
     return fail(`不支持的文件类型：${ext ? "." + ext : "无扩展名"}`, 415);
   }
-  if (VIDEO_EXTS.has(ext) && !(await isAdmin(request, env))) {
+  if (VIDEO_EXTS.has(ext) && !admin) {
     return fail("视频仅管理员可上传", 403);
   }
 
@@ -276,8 +295,10 @@ async function handleUpload(request, env) {
 }
 
 async function handleDownload(request, env) {
-  const key = new URL(request.url).searchParams.get("key") || "";
+  const params = new URL(request.url).searchParams;
+  const key = params.get("key") || "";
   if (!key) return fail("缺少文件名");
+  const inline = params.get("inline") === "1";
 
   const head = await env.BUCKET.head(key);
   if (!head) return fail("文件不存在", 404);
@@ -288,7 +309,10 @@ async function handleDownload(request, env) {
 
   const headers = new Headers();
   object.writeHttpMetadata(headers);
-  headers.set("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(key)}`);
+  headers.set(
+    "content-disposition",
+    `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(key)}`,
+  );
   headers.set("cache-control", "no-store");
   headers.set("accept-ranges", "bytes");
 
@@ -316,6 +340,9 @@ export default {
     if (pathname === "/api/admin/login" && request.method === "POST") return handleAdminLogin(request, env);
     if (pathname === "/api/admin/delete-all" && request.method === "POST") {
       return handleAdminDeleteAll(request, env);
+    }
+    if (pathname === "/api/admin/delete" && request.method === "POST") {
+      return handleAdminDelete(request, env);
     }
     if (pathname.startsWith("/api/")) return fail("接口不存在", 404);
 

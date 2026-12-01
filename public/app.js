@@ -14,6 +14,20 @@ const usageFill = document.getElementById("usage-fill");
 const usageText = document.getElementById("usage-text");
 const uploadStatus = document.getElementById("upload-status");
 const toast = document.getElementById("toast");
+const pager = document.getElementById("pager");
+const pageInfo = document.getElementById("page-info");
+const prevPageBtn = document.getElementById("prev-page");
+const nextPageBtn = document.getElementById("next-page");
+const previewDialog = document.getElementById("preview-dialog");
+const previewTitle = document.getElementById("preview-title");
+const previewBody = document.getElementById("preview-body");
+
+const PAGE_SIZE = 10;
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+const TEXT_EXTS = new Set(["txt", "info", "md", "csv", "json", "log", "yml", "yaml", "xml"]);
+
+let allFiles = [];
+let currentPage = 1;
 
 let toastTimer = null;
 
@@ -56,7 +70,43 @@ function renderUsage(usage) {
   usageText.textContent = `已用 ${formatSize(usage)} / ${formatSize(TOTAL_LIMIT)}`;
 }
 
+function fileExt(name) {
+  const idx = name.lastIndexOf(".");
+  return idx < 0 ? "" : name.slice(idx + 1).toLowerCase();
+}
+
+function canPreview(name) {
+  const ext = fileExt(name);
+  return IMAGE_EXTS.has(ext) || TEXT_EXTS.has(ext) || ext === "pdf" || VIDEO_EXTS.has(ext);
+}
+
+function actionCell(file) {
+  const wrap = document.createElement("div");
+  wrap.className = "file-actions";
+
+  if (canPreview(file.key)) {
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.className = "row-btn";
+    preview.textContent = "预览";
+    preview.addEventListener("click", () => previewFile(file));
+    wrap.appendChild(preview);
+  }
+
+  if (adminToken) {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "row-btn danger";
+    remove.textContent = "删除";
+    remove.addEventListener("click", () => deleteFile(file.key));
+    wrap.appendChild(remove);
+  }
+
+  return wrap;
+}
+
 function renderFiles(files) {
+  allFiles = files;
   fileCount.textContent = files.length ? `（${files.length}）` : "";
   fileList.textContent = "";
 
@@ -65,10 +115,17 @@ function renderFiles(files) {
     empty.className = "empty";
     empty.textContent = "还没有文件，拖一个上来吧";
     fileList.appendChild(empty);
+    pager.hidden = true;
     return;
   }
 
-  for (const file of files) {
+  const totalPages = Math.max(1, Math.ceil(files.length / PAGE_SIZE));
+  if (currentPage > totalPages) currentPage = totalPages;
+  if (currentPage < 1) currentPage = 1;
+  const start = (currentPage - 1) * PAGE_SIZE;
+  const pageFiles = files.slice(start, start + PAGE_SIZE);
+
+  for (const file of pageFiles) {
     const item = document.createElement("li");
 
     const nameWrap = document.createElement("div");
@@ -91,9 +148,14 @@ function renderFiles(files) {
     time.className = "file-time";
     time.textContent = formatTime(file.uploaded);
 
-    item.append(nameWrap, size, time);
+    item.append(nameWrap, size, time, actionCell(file));
     fileList.appendChild(item);
   }
+
+  pager.hidden = files.length <= PAGE_SIZE;
+  pageInfo.textContent = `第 ${currentPage} / ${totalPages} 页`;
+  prevPageBtn.disabled = currentPage <= 1;
+  nextPageBtn.disabled = currentPage >= totalPages;
 }
 
 async function loadFiles() {
@@ -146,6 +208,10 @@ async function uploadFiles(fileListValue) {
       failed += 1;
       showToast(`${file.name}：${error.message}`, "error");
     }
+    // 访客受 3 秒频率限制，多文件之间主动等待；管理员不受限
+    if (!adminToken && i < files.length - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 3300));
+    }
   }
 
   dropzone.classList.remove("busy");
@@ -190,6 +256,93 @@ window.addEventListener("dragover", (event) => event.preventDefault());
 window.addEventListener("drop", (event) => event.preventDefault());
 
 document.getElementById("refresh-btn").addEventListener("click", loadFiles);
+
+/* ---------- 预览与单文件删除 ---------- */
+function previewFile(file) {
+  const key = file.key;
+  const ext = fileExt(key);
+  const url = `/api/download?key=${encodeURIComponent(key)}&inline=1`;
+
+  previewTitle.textContent = key;
+  previewBody.textContent = "";
+
+  if (IMAGE_EXTS.has(ext)) {
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = key;
+    previewBody.appendChild(img);
+  } else if (VIDEO_EXTS.has(ext)) {
+    const video = document.createElement("video");
+    video.src = url;
+    video.controls = true;
+    previewBody.appendChild(video);
+  } else if (ext === "pdf") {
+    const frame = document.createElement("iframe");
+    frame.src = url;
+    frame.title = key;
+    previewBody.appendChild(frame);
+  } else if (file.size > 2 * 1024 * 1024) {
+    previewBody.textContent = "文件较大（超过 2MB），请下载后查看";
+  } else {
+    const loading = document.createElement("div");
+    loading.className = "preview-loading";
+    loading.textContent = "加载中…";
+    previewBody.appendChild(loading);
+    fetch(url)
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.text();
+      })
+      .then((text) => {
+        previewBody.textContent = "";
+        const pre = document.createElement("pre");
+        pre.textContent = text;
+        previewBody.appendChild(pre);
+      })
+      .catch(() => {
+        previewBody.textContent = "预览失败，请下载查看";
+      });
+  }
+
+  previewDialog.showModal();
+}
+
+async function deleteFile(key) {
+  if (!window.confirm(`删除「${key}」？此操作不可恢复。`)) return;
+  try {
+    const response = await fetch("/api/admin/delete", {
+      method: "POST",
+      headers: { ...adminHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ key }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 401) {
+        adminToken = "";
+        sessionStorage.removeItem(TOKEN_KEY);
+        renderAdmin("登录已过期，请重新登录");
+      }
+      showToast(data.error || "删除失败", "error");
+      return;
+    }
+    showToast("已删除", "ok");
+    await loadFiles();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
+/* ---------- 分页 ---------- */
+prevPageBtn.addEventListener("click", () => {
+  if (currentPage > 1) {
+    currentPage -= 1;
+    renderFiles(allFiles);
+  }
+});
+nextPageBtn.addEventListener("click", () => {
+  currentPage += 1;
+  renderFiles(allFiles);
+});
 
 /* ---------- 管理员 ---------- */
 const adminFab = document.getElementById("admin-fab");
@@ -272,6 +425,7 @@ adminForm.addEventListener("submit", async (event) => {
     adminConfigured = true;
     adminPassword.value = "";
     renderAdmin(path.endsWith("/setup") ? "密码已设置，已登录" : "登录成功", true);
+    await loadFiles();
   } catch (error) {
     renderAdmin(error.message);
   }
@@ -300,5 +454,12 @@ document.getElementById("admin-delete").addEventListener("click", async () => {
   }
 });
 
-refreshAdmin();
-loadFiles();
+document.getElementById("preview-close").addEventListener("click", () => previewDialog.close());
+previewDialog.addEventListener("click", (event) => {
+  if (event.target === previewDialog) previewDialog.close();
+});
+previewDialog.addEventListener("close", () => {
+  previewBody.textContent = "";
+});
+
+refreshAdmin().finally(() => loadFiles());

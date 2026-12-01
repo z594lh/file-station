@@ -37,6 +37,11 @@
         <ul class="file-list" id="file-list">
           <li class="empty">加载中…</li>
         </ul>
+        <div class="pager" id="pager" hidden>
+          <button class="ghost" id="prev-page" type="button">上一页</button>
+          <span class="page-info" id="page-info"></span>
+          <button class="ghost" id="next-page" type="button">下一页</button>
+        </div>
       </section>
 
       <footer class="foot">文件存放在 Cloudflare R2 · 无登录、无删除，请勿上传敏感内容</footer>
@@ -69,6 +74,12 @@
         <button id="admin-delete" type="button" class="admin-danger">删除全部文件</button>
       </div>
       <p class="admin-msg" id="admin-msg"></p>
+    </dialog>
+
+    <dialog class="preview-dialog" id="preview-dialog">
+      <button class="admin-close" id="preview-close" type="button" aria-label="关闭">×</button>
+      <div class="preview-title" id="preview-title"></div>
+      <div class="preview-body" id="preview-body"></div>
     </dialog>
 
     <script src="/app.js"></script>

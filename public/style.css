@@ -197,7 +197,7 @@ body {
 
 .file-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 96px 150px;
+  grid-template-columns: minmax(0, 1fr) 92px 150px 104px;
   align-items: center;
   gap: 12px;
   padding: 14px 20px;
@@ -263,6 +263,121 @@ body {
   font-size: 12px;
   text-align: right;
   white-space: nowrap;
+}
+
+.file-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.row-btn {
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--muted);
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+}
+
+.row-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.row-btn.danger {
+  color: var(--danger);
+  border-color: #fecaca;
+}
+
+.row-btn.danger:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* 分页 */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.page-info {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 预览弹窗 */
+.preview-dialog {
+  width: min(860px, calc(100vw - 48px));
+  max-height: calc(100vh - 80px);
+  padding: 18px 20px 20px;
+  border: none;
+  border-radius: 14px;
+  box-shadow: 0 30px 60px -20px rgba(17, 24, 39, 0.45);
+}
+
+.preview-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.preview-title {
+  padding-right: 26px;
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-all;
+  color: var(--text);
+}
+
+.preview-body {
+  margin-top: 12px;
+  max-height: calc(100vh - 180px);
+  overflow: auto;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.preview-body img,
+.preview-body video {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 200px);
+  margin: 0 auto;
+}
+
+.preview-body iframe {
+  width: 100%;
+  height: calc(100vh - 200px);
+  border: none;
+  background: #fff;
+}
+
+.preview-body pre {
+  margin: 0;
+  padding: 14px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  color: #1f2937;
+}
+
+.preview-loading {
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .foot {
@@ -451,10 +566,11 @@ body {
   }
 
   .file-list li {
-    grid-template-columns: minmax(0, 1fr) 80px;
+    grid-template-columns: minmax(0, 1fr) 92px;
     grid-template-areas:
       "name size"
-      "name time";
+      "name time"
+      "name actions";
     row-gap: 4px;
   }
 
@@ -468,5 +584,9 @@ body {
 
   .file-time {
     grid-area: time;
+  }
+
+  .file-actions {
+    grid-area: actions;
   }
 }
