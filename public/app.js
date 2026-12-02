@@ -110,6 +110,14 @@ function updateBatchButton() {
   batchDeleteBtn.textContent = count ? `删除所选（${count}）` : "删除所选";
 }
 
+const ICONS = {
+  eye: '<svg viewBox="0 0 24 24"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  download:
+    '<svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>',
+  trash:
+    '<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
+};
+
 function actionCell(file) {
   const wrap = document.createElement("div");
   wrap.className = "file-actions";
@@ -117,7 +125,7 @@ function actionCell(file) {
   if (adminAuthed) {
     const star = document.createElement("button");
     star.type = "button";
-    star.className = `star-btn${file.starred ? " on" : ""}`;
+    star.className = `row-icon star-btn${file.starred ? " on" : ""}`;
     star.textContent = file.starred ? "★" : "☆";
     star.title = file.starred ? "取消星标" : "设为星标";
     star.addEventListener("click", () => toggleStar(file));
@@ -127,17 +135,30 @@ function actionCell(file) {
   if (canPreview(file.key)) {
     const preview = document.createElement("button");
     preview.type = "button";
-    preview.className = "row-btn";
-    preview.textContent = "预览";
+    preview.className = "row-icon";
+    preview.innerHTML = ICONS.eye;
+    preview.title = "预览";
+    preview.setAttribute("aria-label", "预览");
     preview.addEventListener("click", () => previewFile(file));
     wrap.appendChild(preview);
   }
 
+  const download = document.createElement("a");
+  download.className = "row-icon";
+  download.href = downloadUrl(file.key);
+  download.title = "下载";
+  download.setAttribute("aria-label", "下载");
+  download.setAttribute("download", file.key);
+  download.innerHTML = ICONS.download;
+  wrap.appendChild(download);
+
   if (adminAuthed) {
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "row-btn danger";
-    remove.textContent = "删除";
+    remove.className = "row-icon danger";
+    remove.innerHTML = ICONS.trash;
+    remove.title = "删除";
+    remove.setAttribute("aria-label", "删除");
     remove.addEventListener("click", () => deleteFile(file));
     wrap.appendChild(remove);
   }
@@ -193,11 +214,21 @@ function renderFiles(files) {
     const icon = document.createElement("span");
     icon.className = "file-icon";
     icon.textContent = extOf(file.key);
-    const link = document.createElement("a");
-    link.href = downloadUrl(file.key);
-    link.textContent = file.key;
-    link.title = file.key;
-    link.setAttribute("download", file.key);
+    let link;
+    if (canPreview(file.key)) {
+      link = document.createElement("button");
+      link.type = "button";
+      link.className = "file-link";
+      link.textContent = file.key;
+      link.title = `预览 ${file.key}`;
+      link.addEventListener("click", () => previewFile(file));
+    } else {
+      link = document.createElement("a");
+      link.href = downloadUrl(file.key);
+      link.textContent = file.key;
+      link.title = `下载 ${file.key}`;
+      link.setAttribute("download", file.key);
+    }
     nameWrap.append(icon, link);
 
     const size = document.createElement("div");

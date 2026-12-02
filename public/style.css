@@ -197,7 +197,7 @@ body {
 
 .file-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 92px 150px 104px;
+  grid-template-columns: minmax(0, 1fr) 92px 150px 136px;
   align-items: center;
   gap: 12px;
   padding: 14px 20px;
@@ -226,6 +226,24 @@ body {
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.file-link {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .file-icon {
@@ -271,30 +289,41 @@ body {
   gap: 6px;
 }
 
-.row-btn {
+.row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 1px solid var(--line);
+  border-radius: 7px;
   background: #fff;
   color: var(--muted);
-  border-radius: 7px;
-  padding: 3px 9px;
-  font-size: 12px;
   cursor: pointer;
+  text-decoration: none;
   transition: color 0.2s, border-color 0.2s, background 0.2s;
 }
 
-.row-btn:hover {
+.row-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.row-icon:hover {
   color: var(--accent);
   border-color: var(--accent);
 }
 
-.row-btn.danger {
-  color: var(--danger);
-  border-color: #fecaca;
-}
-
-.row-btn.danger:hover {
-  background: var(--danger);
+.row-icon.danger:hover {
   color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
 }
 
 /* 管理员工具条 */
@@ -339,17 +368,14 @@ body {
 }
 
 .star-btn {
-  border: none;
-  background: transparent;
+  font-size: 14px;
   color: #cbd5e1;
-  font-size: 15px;
-  line-height: 1;
-  padding: 0 2px;
-  cursor: pointer;
 }
 
 .star-btn.on {
   color: #f59e0b;
+  border-color: #fcd34d;
+  background: #fffbeb;
 }
 
 .file-list li.starred {
@@ -645,7 +671,7 @@ body {
   }
 
   .file-list li {
-    grid-template-columns: minmax(0, 1fr) 92px;
+    grid-template-columns: minmax(0, 1fr) 140px;
     grid-template-areas:
       "name size"
       "name time"
