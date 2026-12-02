@@ -141,7 +141,9 @@ async function isAdmin(request, env) {
   const meta = await readAdminMeta(env);
   if (!meta) return false;
   const header = request.headers.get("authorization") || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  const token = header.startsWith("Bearer ")
+    ? header.slice(7)
+    : new URL(request.url).searchParams.get("token") || "";
   return token ? verifyToken(token, meta) : false;
 }
 

@@ -32,6 +32,13 @@ const PAGE_SIZE = 10;
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 const TEXT_EXTS = new Set(["txt", "info", "md", "csv", "json", "log", "yml", "yaml", "xml"]);
 
+function downloadUrl(key, inline = false) {
+  const params = new URLSearchParams({ key });
+  if (inline) params.set("inline", "1");
+  if (adminToken) params.set("token", adminToken);
+  return `/api/download?${params.toString()}`;
+}
+
 let allFiles = [];
 let currentPage = 1;
 let selected = new Set();
@@ -190,7 +197,7 @@ function renderFiles(files) {
     icon.className = "file-icon";
     icon.textContent = extOf(file.key);
     const link = document.createElement("a");
-    link.href = `/api/download?key=${encodeURIComponent(file.key)}`;
+    link.href = downloadUrl(file.key);
     link.textContent = file.key;
     link.title = file.key;
     link.setAttribute("download", file.key);
@@ -328,7 +335,7 @@ document.getElementById("refresh-btn").addEventListener("click", loadFiles);
 function previewFile(file) {
   const key = file.key;
   const ext = fileExt(key);
-  const url = `/api/download?key=${encodeURIComponent(key)}&inline=1`;
+  const url = downloadUrl(key, true);
 
   previewTitle.textContent = key;
   previewBody.textContent = "";
