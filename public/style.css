@@ -602,6 +602,22 @@ body {
   color: #fff;
 }
 
+.admin-ghost {
+  margin-left: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--muted);
+  padding: 8px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.admin-ghost:hover {
+  color: var(--text);
+  border-color: #cbd5e1;
+}
+
 .admin-ok {
   margin: 0 0 12px;
   font-size: 12px;

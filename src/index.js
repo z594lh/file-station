@@ -137,13 +137,29 @@ async function verifyToken(token, meta) {
   return signature === (await signPayload(expires, meta.hash));
 }
 
+function adminCookie(request, token) {
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  const maxAge = Math.floor(ADMIN_TOKEN_TTL / 1000);
+  return `fs_admin=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+}
+
+function cookieToken(request) {
+  const cookie = request.headers.get("cookie") || "";
+  for (const part of cookie.split(";")) {
+    const index = part.indexOf("=");
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() === "fs_admin") {
+      return part.slice(index + 1).trim();
+    }
+  }
+  return "";
+}
+
 async function isAdmin(request, env) {
   const meta = await readAdminMeta(env);
   if (!meta) return false;
   const header = request.headers.get("authorization") || "";
-  const token = header.startsWith("Bearer ")
-    ? header.slice(7)
-    : new URL(request.url).searchParams.get("token") || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : cookieToken(request);
   return token ? verifyToken(token, meta) : false;
 }
 
@@ -172,7 +188,9 @@ async function handleAdminSetup(request, env) {
   await env.BUCKET.put(ADMIN_META_KEY, JSON.stringify(meta), {
     httpMetadata: { contentType: "application/json" },
   });
-  return json({ ok: true, token: await createToken(meta) });
+  const response = json({ ok: true });
+  response.headers.append("set-cookie", adminCookie(request, await createToken(meta)));
+  return response;
 }
 
 async function handleAdminLogin(request, env) {
@@ -189,7 +207,19 @@ async function handleAdminLogin(request, env) {
   if ((await hashPassword(password, meta.salt)) !== meta.hash) {
     return fail("密码错误", 401);
   }
-  return json({ ok: true, token: await createToken(meta) });
+  const response = json({ ok: true });
+  response.headers.append("set-cookie", adminCookie(request, await createToken(meta)));
+  return response;
+}
+
+async function handleAdminLogout(request) {
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  const response = json({ ok: true });
+  response.headers.append(
+    "set-cookie",
+    `fs_admin=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`,
+  );
+  return response;
 }
 
 async function handleAdminDeleteAll(request, env) {
@@ -428,6 +458,7 @@ export default {
     if (pathname === "/api/admin/status" && request.method === "GET") return handleAdminStatus(request, env);
     if (pathname === "/api/admin/setup" && request.method === "POST") return handleAdminSetup(request, env);
     if (pathname === "/api/admin/login" && request.method === "POST") return handleAdminLogin(request, env);
+    if (pathname === "/api/admin/logout" && request.method === "POST") return handleAdminLogout(request);
     if (pathname === "/api/admin/delete-all" && request.method === "POST") {
       return handleAdminDeleteAll(request, env);
     }

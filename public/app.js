@@ -1,9 +1,7 @@
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const TOTAL_LIMIT = 8 * 1024 * 1024 * 1024;
 const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v"]);
-const TOKEN_KEY = "fs_admin_token";
-
-let adminToken = sessionStorage.getItem(TOKEN_KEY) || "";
+let adminAuthed = false;
 let adminConfigured = false;
 
 const dropzone = document.getElementById("dropzone");
@@ -35,7 +33,6 @@ const TEXT_EXTS = new Set(["txt", "info", "md", "csv", "json", "log", "yml", "ya
 function downloadUrl(key, inline = false) {
   const params = new URLSearchParams({ key });
   if (inline) params.set("inline", "1");
-  if (adminToken) params.set("token", adminToken);
   return `/api/download?${params.toString()}`;
 }
 
@@ -109,7 +106,7 @@ function visibleFiles() {
 
 function updateBatchButton() {
   const count = selected.size;
-  batchDeleteBtn.hidden = !adminToken || count === 0;
+  batchDeleteBtn.hidden = !adminAuthed || count === 0;
   batchDeleteBtn.textContent = count ? `删除所选（${count}）` : "删除所选";
 }
 
@@ -117,7 +114,7 @@ function actionCell(file) {
   const wrap = document.createElement("div");
   wrap.className = "file-actions";
 
-  if (adminToken) {
+  if (adminAuthed) {
     const star = document.createElement("button");
     star.type = "button";
     star.className = `star-btn${file.starred ? " on" : ""}`;
@@ -136,7 +133,7 @@ function actionCell(file) {
     wrap.appendChild(preview);
   }
 
-  if (adminToken) {
+  if (adminAuthed) {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "row-btn danger";
@@ -173,12 +170,12 @@ function renderFiles(files) {
 
   for (const file of pageFiles) {
     const item = document.createElement("li");
-    if (adminToken && file.starred) item.classList.add("starred");
+    if (adminAuthed && file.starred) item.classList.add("starred");
 
     const nameWrap = document.createElement("div");
     nameWrap.className = "file-name";
 
-    if (adminToken) {
+    if (adminAuthed) {
       const check = document.createElement("input");
       check.type = "checkbox";
       check.className = "row-check";
@@ -220,7 +217,7 @@ function renderFiles(files) {
   prevPageBtn.disabled = currentPage <= 1;
   nextPageBtn.disabled = currentPage >= totalPages;
 
-  if (adminToken) {
+  if (adminAuthed) {
     const selectable = list.filter((file) => !file.starred);
     selectAllCheck.checked = selectable.length > 0 && selectable.every((file) => selected.has(file.key));
     selectAllCheck.indeterminate =
@@ -233,7 +230,6 @@ async function loadFiles() {
   try {
     const response = await fetch("/api/files", {
       cache: "no-store",
-      headers: adminHeaders(),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
@@ -251,7 +247,6 @@ async function loadFiles() {
 
 async function uploadFile(file) {
   const headers = { "content-type": file.type || "application/octet-stream" };
-  if (adminToken) headers.authorization = `Bearer ${adminToken}`;
   const response = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, {
     method: "POST",
     headers,
@@ -275,7 +270,7 @@ async function uploadFiles(fileListValue) {
     uploadStatus.textContent = `正在上传 ${i + 1}/${files.length}：${file.name}`;
     try {
       if (file.size > MAX_FILE_SIZE) throw new Error("单个文件不能超过 50MB");
-      if (isVideo(file.name) && !adminToken) throw new Error("视频仅管理员可上传");
+      if (isVideo(file.name) && !adminAuthed) throw new Error("视频仅管理员可上传");
       await uploadFile(file);
       success += 1;
     } catch (error) {
@@ -283,7 +278,7 @@ async function uploadFiles(fileListValue) {
       showToast(`${file.name}：${error.message}`, "error");
     }
     // 访客受 3 秒频率限制，多文件之间主动等待；管理员不受限
-    if (!adminToken && i < files.length - 1) {
+    if (!adminAuthed && i < files.length - 1) {
       await new Promise((resolve) => setTimeout(resolve, 3300));
     }
   }
@@ -393,14 +388,13 @@ async function deleteFile(file) {
   try {
     const response = await fetch("/api/admin/delete", {
       method: "POST",
-      headers: { ...adminHeaders(), "content-type": "application/json" },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({ key, force: Boolean(file.starred) }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 401) {
-        adminToken = "";
-        sessionStorage.removeItem(TOKEN_KEY);
+        adminAuthed = false;
         renderAdmin("登录已过期，请重新登录");
       }
       showToast(data.error || "删除失败", "error");
@@ -418,14 +412,13 @@ async function toggleStar(file) {
   try {
     const response = await fetch("/api/admin/star", {
       method: "POST",
-      headers: { ...adminHeaders(), "content-type": "application/json" },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({ key: file.key, starred: !file.starred }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 401) {
-        adminToken = "";
-        sessionStorage.removeItem(TOKEN_KEY);
+        adminAuthed = false;
         renderAdmin("登录已过期，请重新登录");
       }
       showToast(data.error || "操作失败", "error");
@@ -453,14 +446,13 @@ async function deleteSelected() {
   try {
     const response = await fetch("/api/admin/delete-batch", {
       method: "POST",
-      headers: { ...adminHeaders(), "content-type": "application/json" },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({ keys }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 401) {
-        adminToken = "";
-        sessionStorage.removeItem(TOKEN_KEY);
+        adminAuthed = false;
         renderAdmin("登录已过期，请重新登录");
       }
       showToast(data.error || "删除失败", "error");
@@ -532,23 +524,19 @@ const adminDesc = document.getElementById("admin-desc");
 const adminMsg = document.getElementById("admin-msg");
 const adminBadge = document.getElementById("admin-badge");
 
-function adminHeaders() {
-  return adminToken ? { authorization: `Bearer ${adminToken}` } : {};
-}
-
 function renderAdmin(message = "", ok = false) {
   adminMsg.textContent = message;
   adminMsg.classList.toggle("ok", ok);
-  adminBadge.hidden = !adminToken;
-  adminToolbar.hidden = !adminToken;
-  adminPanel.hidden = !adminToken;
-  adminForm.hidden = Boolean(adminToken);
+  adminBadge.hidden = !adminAuthed;
+  adminToolbar.hidden = !adminAuthed;
+  adminPanel.hidden = !adminAuthed;
+  adminForm.hidden = Boolean(adminAuthed);
   adminSubmit.textContent = adminConfigured ? "登录" : "设置密码";
   adminPassword.placeholder = adminConfigured ? "管理员密码" : "设置管理员密码（至少 6 位）";
   adminDesc.textContent = adminConfigured
     ? "输入管理员密码后可上传视频、删除全部文件。"
     : "尚未设置管理员密码：首次设置后才会生效。";
-  if (!adminToken) {
+  if (!adminAuthed) {
     selected = new Set();
     filterFrom = "";
     filterTo = "";
@@ -561,15 +549,11 @@ function renderAdmin(message = "", ok = false) {
 async function refreshAdmin() {
   try {
     const response = await fetch("/api/admin/status", {
-      headers: adminHeaders(),
       cache: "no-store",
     });
     const data = await response.json();
     adminConfigured = Boolean(data.configured);
-    if (adminToken && !data.authed) {
-      adminToken = "";
-      sessionStorage.removeItem(TOKEN_KEY);
-    }
+    adminAuthed = Boolean(data.authed);
     renderAdmin();
   } catch {
     renderAdmin("管理员状态加载失败");
@@ -606,8 +590,7 @@ adminForm.addEventListener("submit", async (event) => {
       renderAdmin(data.error || `操作失败（${response.status}）`);
       return;
     }
-    adminToken = data.token;
-    sessionStorage.setItem(TOKEN_KEY, adminToken);
+    adminAuthed = true;
     adminConfigured = true;
     adminPassword.value = "";
     renderAdmin(path.endsWith("/setup") ? "密码已设置，已登录" : "登录成功", true);
@@ -622,13 +605,11 @@ document.getElementById("admin-delete").addEventListener("click", async () => {
   try {
     const response = await fetch("/api/admin/delete-all", {
       method: "POST",
-      headers: adminHeaders(),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 401) {
-        adminToken = "";
-        sessionStorage.removeItem(TOKEN_KEY);
+        adminAuthed = false;
       }
       renderAdmin(data.error || "删除失败");
       return;
@@ -643,6 +624,16 @@ document.getElementById("admin-delete").addEventListener("click", async () => {
   } catch (error) {
     renderAdmin(error.message);
   }
+});
+
+document.getElementById("admin-logout").addEventListener("click", async () => {
+  try {
+    await fetch("/api/admin/logout", { method: "POST" });
+  } catch {}
+  adminAuthed = false;
+  adminDialog.close();
+  renderAdmin("已退出登录", true);
+  await loadFiles();
 });
 
 document.getElementById("preview-close").addEventListener("click", () => previewDialog.close());
